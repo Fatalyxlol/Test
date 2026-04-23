@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -31,6 +32,7 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  req.Recurrence,
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -73,6 +75,7 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  req.Recurrence,
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -98,7 +101,10 @@ func (h *TaskHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
-	tasks, err := h.usecase.List(r.Context())
+	status := taskdomain.Status(r.URL.Query().Get("status"))
+	tasks, err := h.usecase.List(r.Context(), taskusecase.ListInput{
+		Status: status,
+	})
 	if err != nil {
 		writeUsecaseError(w, err)
 		return
@@ -110,6 +116,30 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *TaskHandler) Schedule(w http.ResponseWriter, r *http.Request) {
+	id, err := getIDFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	dates, err := h.usecase.Schedule(r.Context(), id, taskusecase.ScheduleInput{
+		From: from,
+		To:   to,
+	})
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": id,
+		"dates":   dates,
+	})
 }
 
 func getIDFromRequest(r *http.Request) (int64, error) {
@@ -136,6 +166,11 @@ func decodeJSON(r *http.Request, dst any) error {
 
 	if err := decoder.Decode(dst); err != nil {
 		return err
+	}
+
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return errors.New("request body must contain only one JSON object")
 	}
 
 	return nil

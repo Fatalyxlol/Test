@@ -21,6 +21,18 @@
       "get": {
         "tags": ["Tasks"],
         "summary": "List tasks",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["new", "in_progress", "done"]
+            },
+            "description": "Filter tasks by status"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Task list",
@@ -32,7 +44,8 @@
                 }
               }
             }
-          }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       },
       "post": {
@@ -131,6 +144,44 @@
           "404": { "$ref": "#/components/responses/NotFound" }
         }
       }
+    },
+    "/api/v1/tasks/{id}/schedule": {
+      "get": {
+        "tags": ["Tasks"],
+        "summary": "Generate task dates by recurrence settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "format": "date", "example": "2026-04-01" }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "format": "date", "example": "2026-04-30" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generated dates",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ScheduleResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
     }
   },
   "components": {
@@ -169,6 +220,9 @@
             "type": "string",
             "enum": ["new", "in_progress", "done"],
             "example": "new"
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
           }
         }
       },
@@ -188,6 +242,9 @@
             "type": "string",
             "enum": ["new", "in_progress", "done"],
             "example": "in_progress"
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
           }
         }
       },
@@ -205,6 +262,9 @@
             "enum": ["new", "in_progress", "done"],
             "example": "new"
           },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -214,6 +274,47 @@
             "type": "string",
             "format": "date-time",
             "example": "2026-03-24T00:00:00Z"
+          }
+        }
+      },
+      "Recurrence": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["daily", "monthly_day", "specific_dates", "even_odd_days"]
+          },
+          "daily_every": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 2
+          },
+          "monthly_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "example": 15
+          },
+          "specific_dates": {
+            "type": "array",
+            "items": { "type": "string", "format": "date" },
+            "example": ["2026-05-01", "2026-05-09"]
+          },
+          "day_parity": {
+            "type": "string",
+            "enum": ["even", "odd"],
+            "example": "odd"
+          }
+        }
+      },
+      "ScheduleResponse": {
+        "type": "object",
+        "properties": {
+          "task_id": { "type": "integer", "format": "int64", "example": 1 },
+          "dates": {
+            "type": "array",
+            "items": { "type": "string", "format": "date" }
           }
         }
       },

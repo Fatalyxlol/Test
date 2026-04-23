@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	taskdomain "example.com/taskservice/internal/domain/task"
+	taskusecase "example.com/taskservice/internal/usecase/task"
 )
 
 type Repository struct {
@@ -20,12 +22,17 @@ func New(pool *pgxpool.Pool) *Repository {
 
 func (r *Repository) Create(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error) {
 	const query = `
-		INSERT INTO tasks (title, description, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, title, description, status, created_at, updated_at
+		INSERT INTO tasks (title, description, status, recurrence, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, title, description, status, recurrence, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, task.CreatedAt, task.UpdatedAt)
+	recurrence, err := encodeRecurrence(task.Recurrence)
+	if err != nil {
+		return nil, err
+	}
+
+	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, recurrence, task.CreatedAt, task.UpdatedAt)
 	created, err := scanTask(row)
 	if err != nil {
 		return nil, err
@@ -36,7 +43,7 @@ func (r *Repository) Create(ctx context.Context, task *taskdomain.Task) (*taskdo
 
 func (r *Repository) GetByID(ctx context.Context, id int64) (*taskdomain.Task, error) {
 	const query = `
-		SELECT id, title, description, status, created_at, updated_at
+		SELECT id, title, description, status, recurrence, created_at, updated_at
 		FROM tasks
 		WHERE id = $1
 	`
@@ -60,12 +67,18 @@ func (r *Repository) Update(ctx context.Context, task *taskdomain.Task) (*taskdo
 		SET title = $1,
 			description = $2,
 			status = $3,
-			updated_at = $4
-		WHERE id = $5
-		RETURNING id, title, description, status, created_at, updated_at
+			recurrence = $4,
+			updated_at = $5
+		WHERE id = $6
+		RETURNING id, title, description, status, recurrence, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, task.UpdatedAt, task.ID)
+	recurrence, err := encodeRecurrence(task.Recurrence)
+	if err != nil {
+		return nil, err
+	}
+
+	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, recurrence, task.UpdatedAt, task.ID)
 	updated, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -93,14 +106,22 @@ func (r *Repository) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (r *Repository) List(ctx context.Context) ([]taskdomain.Task, error) {
-	const query = `
-		SELECT id, title, description, status, created_at, updated_at
+func (r *Repository) List(ctx context.Context, filter taskusecase.ListFilter) ([]taskdomain.Task, error) {
+	const baseQuery = `
+		SELECT id, title, description, status, recurrence, created_at, updated_at
 		FROM tasks
-		ORDER BY id DESC
 	`
+	const orderBy = ` ORDER BY id DESC`
 
-	rows, err := r.pool.Query(ctx, query)
+	query := baseQuery + orderBy
+	args := make([]any, 0, 1)
+
+	if filter.Status != "" {
+		query = baseQuery + ` WHERE status = $1` + orderBy
+		args = append(args, filter.Status)
+	}
+
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -129,8 +150,9 @@ type taskScanner interface {
 
 func scanTask(scanner taskScanner) (*taskdomain.Task, error) {
 	var (
-		task   taskdomain.Task
-		status string
+		task       taskdomain.Task
+		status     string
+		recurrence []byte
 	)
 
 	if err := scanner.Scan(
@@ -138,6 +160,7 @@ func scanTask(scanner taskScanner) (*taskdomain.Task, error) {
 		&task.Title,
 		&task.Description,
 		&status,
+		&recurrence,
 		&task.CreatedAt,
 		&task.UpdatedAt,
 	); err != nil {
@@ -145,6 +168,24 @@ func scanTask(scanner taskScanner) (*taskdomain.Task, error) {
 	}
 
 	task.Status = taskdomain.Status(status)
+	if len(recurrence) > 0 {
+		var value taskdomain.Recurrence
+		if err := json.Unmarshal(recurrence, &value); err != nil {
+			return nil, err
+		}
+		task.Recurrence = &value
+	}
 
 	return &task, nil
+}
+
+func encodeRecurrence(value *taskdomain.Recurrence) ([]byte, error) {
+	if value == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return encoded, nil
 }
